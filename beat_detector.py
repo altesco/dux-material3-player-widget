@@ -69,6 +69,8 @@ def main():
             "-d",
             "@DEFAULT_MONITOR@",
             "--latency-msec=15",
+            "--client-name=m3player-monitor",
+            "--stream-name=system-monitor",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,

@@ -1,19 +1,23 @@
 {
     "id": "m3PlayerWidget",
     "name": "Material 3 Player Widget",
-    "description": "Android 16 / Material 3 YouTube Music-style desktop media widget with official M3 shapes, animated play/pause, and optional beat-synced morphing via local system audio capture (parec + libaubio; python3, aubio, and parec are only needed for the beat features)",
-    "version": "1.0.0",
+    "description": "Android 16 / Material 3 YouTube Music-style desktop media widget with official M3 shapes, animated play/pause, and beat-synced morphing (on by default; captures local system audio output via parec + libaubio while playing; python3, aubio, and parec are only needed for the beat features)",
+    "version": "1.1.0",
     "license": "MIT",
     "author": "altesco",
     "icon": "music_note",
-    "type": "desktop",
+    "type": "composite",
     "capabilities": ["desktop-widget", "mpris", "media"],
-    "component": "./M3PlayerWidget.qml",
+    "components": {
+        "daemon": "./BeatDaemon.qml",
+        "desktop": "./M3PlayerWidget.qml"
+    },
     "settings": "./M3PlayerWidgetSettings.qml",
     "requires_dms": ">=2.0.0",
     "permissions": [
         "settings_read",
-        "settings_write"
+        "settings_write",
+        "process"
     ],
     "screenshot": "https://raw.githubusercontent.com/altesco/dux-material3-player-widget/main/screenshots/preview.png"
 }

@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
 import Quickshell
-import Quickshell.Io
 import Quickshell.Services.Mpris
 import qs.Common
 import qs.Services
@@ -39,7 +38,8 @@ DesktopPluginComponent {
     property MprisPlayer activePlayer: MprisController.activePlayer
     property real scrollAccumulatorY: 0
     property real touchpadThreshold: 100
-    property string lastArtUrl: ""
+    readonly property string _instanceId: Math.random().toString(36).slice(2) + "_" + Date.now()
+    property bool _beatRefHeld: false
 
     readonly property bool hoverPreview: MprisController.isFirefoxYoutubeHoverPreview(activePlayer)
     readonly property bool hasPlayer: activePlayer !== null && !hoverPreview
@@ -99,15 +99,8 @@ DesktopPluginComponent {
         const m = p.metadata;
         return m && m["mpris:artUrl"] ? m["mpris:artUrl"].toString() : "";
     }
-    readonly property string displayArt: artUrl || lastArtUrl
+    readonly property string displayArt: artUrl
     readonly property bool hasArt: displayArt !== "" && hasPlayer
-
-    onArtUrlChanged: {
-        if (artUrl !== "")
-            lastArtUrl = artUrl;
-        if (!hasPlayer)
-            lastArtUrl = "";
-    }
 
     // Proportions matching the Android 16 YouTube Music widget screenshot:
     // Album art fills the widget area; M3 rounded-square play/pause button
@@ -148,29 +141,38 @@ DesktopPluginComponent {
 
     readonly property bool isDynamicShape: root.widgetShape === "dynamic"
     readonly property bool isRotatingCookie: root.widgetShape === "cookie" && root.rotateCookie
-    readonly property bool beatFeatureActive: (root.showBeatBadge || root.isDynamicShape) && root.hasPlayer && !root.hideChrome
-    // Keep the detector warm briefly after pausing so quick resumes respond instantly,
-    // then stop python3 and parec completely on longer pauses.
-    readonly property bool wantBeatDetector: root.beatFeatureActive && (root.isPlaying || beatStopTimer.running)
-    readonly property string _beatScriptPath: Paths.strip(Qt.resolvedUrl("beat_detector.py").toString())
+    // Subscribe to the single shared BeatDaemon only while this instance is visible
+    // and actually needs beat events (never spawns per-monitor audio capture).
+    readonly property bool wantsBeat: (root.showBeatBadge || root.isDynamicShape) && root.hasPlayer && !root.hideChrome && root.visible
 
-    onIsPlayingChanged: {
-        if (root.isPlaying) {
-            beatStopTimer.stop();
-        } else if (root.beatFeatureActive) {
-            beatStopTimer.restart();
+    function _syncBeatRef() {
+        if (!root.pluginId)
+            return;
+        const want = root.wantsBeat;
+        if (want === root._beatRefHeld)
+            return;
+        root._beatRefHeld = want;
+        const current = PluginService.getGlobalVar(root.pluginId, "beatRefs", {}) || {};
+        const next = Object.assign({}, current);
+        if (want) {
+            next[root._instanceId] = true;
+        } else {
+            delete next[root._instanceId];
         }
+        PluginService.setGlobalVar(root.pluginId, "beatRefs", next);
     }
 
-    onBeatFeatureActiveChanged: {
-        if (!root.beatFeatureActive)
-            beatStopTimer.stop();
-    }
-
-    Timer {
-        id: beatStopTimer
-        interval: 8000
-        repeat: false
+    onWantsBeatChanged: _syncBeatRef()
+    onPluginIdChanged: _syncBeatRef()
+    Component.onCompleted: _syncBeatRef()
+    Component.onDestruction: {
+        if (root._beatRefHeld && root.pluginId) {
+            root._beatRefHeld = false;
+            const current = PluginService.getGlobalVar(root.pluginId, "beatRefs", {}) || {};
+            const next = Object.assign({}, current);
+            delete next[root._instanceId];
+            PluginService.setGlobalVar(root.pluginId, "beatRefs", next);
+        }
     }
 
     // Safe scale factor per shape so rotated corners never clip against the square mask bounds
@@ -266,24 +268,14 @@ DesktopPluginComponent {
         }
     }
 
-    // Real-time tempo-locked beat detector via parec (@DEFAULT_MONITOR@) + libaubio.
-    // Tracks actual musical BPM and beat grid phase instead of raw volume peaks.
-    Process {
-        id: beatProcess
-        running: root.wantBeatDetector
-        environment: ({
-            "PIPEWIRE_LATENCY": "2400/48000",
-            "PULSE_LATENCY_MSEC": "50"
-        })
-        command: ["python3", root._beatScriptPath]
+    // Listen for beats broadcast by the shared BeatDaemon
+    Connections {
+        target: PluginService
+        enabled: root.wantsBeat && root.isPlaying
 
-        stdout: SplitParser {
-            splitMarker: "\n"
-            onRead: data => {
-                if (!root.wantBeatDetector || !root.isPlaying || !data.startsWith("BEAT"))
-                    return;
+        function onGlobalVarChanged(changedId, varName) {
+            if (changedId === root.pluginId && varName === "beatTick")
                 root._triggerBeat();
-            }
         }
     }
 
