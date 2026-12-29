@@ -1,7 +1,7 @@
 {
     "id": "m3PlayerWidget",
     "name": "Material 3 Player Widget",
-    "description": "Android 16 / Material 3 YouTube Music-style desktop media widget with official M3 shapes, dynamic rhythm morphing, and animated play/pause",
+    "description": "Android 16 / Material 3 YouTube Music-style desktop media widget with official M3 shapes, animated play/pause, and optional beat-synced morphing via local system audio capture (parec + libaubio; python3, aubio, and parec are only needed for the beat features)",
     "version": "1.0.0",
     "license": "MIT",
     "author": "altesco",

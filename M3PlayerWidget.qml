@@ -124,7 +124,6 @@ DesktopPluginComponent {
     readonly property real beatIconSize: Math.round((beatBadgeSize * 0.50) / 2) * 2
 
     // Material 3 Expressive shape cycle (matches official Android 16 / M3 PIN & LoadingIndicator shapes)
-    // Note: "arch" excluded per user preference.
     readonly property var beatShapes: [
         "soft_burst",
         "cookie",
@@ -149,10 +148,30 @@ DesktopPluginComponent {
 
     readonly property bool isDynamicShape: root.widgetShape === "dynamic"
     readonly property bool isRotatingCookie: root.widgetShape === "cookie" && root.rotateCookie
-    // Keep the beat detector process warm while a player is active (even during pause)
-    // so unpausing reacts immediately instead of waiting ~1.5s for Python/parec/aubio startup.
-    readonly property bool wantBeatDetector: (root.showBeatBadge || root.isDynamicShape) && root.hasPlayer && !root.hideChrome
+    readonly property bool beatFeatureActive: (root.showBeatBadge || root.isDynamicShape) && root.hasPlayer && !root.hideChrome
+    // Keep the detector warm briefly after pausing so quick resumes respond instantly,
+    // then stop python3 and parec completely on longer pauses.
+    readonly property bool wantBeatDetector: root.beatFeatureActive && (root.isPlaying || beatStopTimer.running)
     readonly property string _beatScriptPath: Paths.strip(Qt.resolvedUrl("beat_detector.py").toString())
+
+    onIsPlayingChanged: {
+        if (root.isPlaying) {
+            beatStopTimer.stop();
+        } else if (root.beatFeatureActive) {
+            beatStopTimer.restart();
+        }
+    }
+
+    onBeatFeatureActiveChanged: {
+        if (!root.beatFeatureActive)
+            beatStopTimer.stop();
+    }
+
+    Timer {
+        id: beatStopTimer
+        interval: 8000
+        repeat: false
+    }
 
     // Safe scale factor per shape so rotated corners never clip against the square mask bounds
     readonly property var beatSafeScale: ({

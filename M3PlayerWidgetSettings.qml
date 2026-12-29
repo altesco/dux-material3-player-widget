@@ -12,10 +12,10 @@ PluginSettings {
         label: I18n.tr("Widget Shape")
         description: I18n.tr("Choose the Material 3 silhouette for the album cover")
         options: [
-            { label: "Круг (Circle)", value: "circle" },
+            { label: "Circle", value: "circle" },
             { label: "Squircle", value: "squircle" },
             { label: "Rounded square", value: "rounded_square" },
-            { label: "Прямые (Square)", value: "square" },
+            { label: "Square", value: "square" },
             { label: "Hexagon", value: "hexagon" },
             { label: "Cookie (M3 9-sided)", value: "cookie" },
             { label: "Clover (M3 4-leaf)", value: "clover" },
