@@ -7,7 +7,7 @@
     "author": "altesco",
     "icon": "music_note",
     "type": "composite",
-    "capabilities": ["desktop-widget", "mpris", "media"],
+    "capabilities": ["daemon", "desktop-widget", "mpris", "media"],
     "components": {
         "daemon": "./BeatDaemon.qml",
         "desktop": "./M3PlayerWidget.qml"
