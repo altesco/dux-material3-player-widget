@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
+import QtQuick.Window
 import Quickshell
 import Quickshell.Services.Mpris
 import qs.Common
@@ -26,6 +27,9 @@ DesktopPluginComponent {
     // Settings
     property string widgetShape: pluginData.widgetShape ?? "circle"
     property bool rotateCookie: pluginData.rotateCookie ?? true
+    property real coverOpacity: Math.max(0.0, Math.min(1.0, (pluginData.coverOpacity ?? 100) / 100.0))
+    property real buttonOpacity: Math.max(0.0, Math.min(1.0, (pluginData.buttonOpacity ?? 100) / 100.0))
+    property bool useSystemBlur: pluginData.useSystemBlur ?? false
     property string buttonColorMode: pluginData.buttonColorMode ?? "system"
     property color customButtonColor: pluginData.customButtonColor ?? "#D8E2FF"
     property color customIconColor: pluginData.customIconColor ?? "#2E476E"
@@ -44,17 +48,35 @@ DesktopPluginComponent {
     readonly property bool hoverPreview: MprisController.isFirefoxYoutubeHoverPreview(activePlayer)
     readonly property bool hasPlayer: activePlayer !== null && !hoverPreview
     readonly property bool hideChrome: hideWhenIdle && !hasPlayer
+
+    // Make the host PanelWindow completely click-through while hidden (hideWhenIdle && !hasPlayer)
+    // so the invisible widget never blocks clicks to the desktop or icons underneath.
+    Region {
+        id: emptyInputMask
+    }
+
+    Binding {
+        target: root.QsWindow.window
+        property: "mask"
+        value: emptyInputMask
+        when: root.hideChrome && root.QsWindow.window !== null
+        restoreMode: Binding.RestoreBindingOrValue
+    }
     readonly property bool isPlaying: hasPlayer && activePlayer.playbackState === MprisPlaybackState.Playing
 
     // Button & rhythm badge colors: system theme, album art (container or vibrant), or custom
+    function _withBtnAlpha(col) {
+        return Theme.withAlpha ? Theme.withAlpha(col, root.buttonOpacity) : Qt.rgba(col.r, col.g, col.b, root.buttonOpacity);
+    }
+
     readonly property color playButtonBg: {
         if (buttonColorMode === "custom")
-            return customButtonColor;
+            return _withBtnAlpha(customButtonColor);
         if (buttonColorMode === "media_container")
-            return MediaAccentService.accentContainer;
+            return _withBtnAlpha(MediaAccentService.accentContainer);
         if (buttonColorMode === "media")
-            return MediaAccentService.accent;
-        return Theme.primaryContainer !== undefined ? Theme.primaryContainer : Theme.primary;
+            return _withBtnAlpha(MediaAccentService.accent);
+        return _withBtnAlpha(Theme.primaryContainer !== undefined ? Theme.primaryContainer : Theme.primary);
     }
 
     readonly property color playButtonIcon: {
@@ -69,12 +91,12 @@ DesktopPluginComponent {
 
     readonly property color badgeBg: {
         if (buttonColorMode === "custom")
-            return customButtonColor;
+            return _withBtnAlpha(customButtonColor);
         if (buttonColorMode === "media_container")
-            return MediaAccentService.accentSecondaryContainer;
+            return _withBtnAlpha(MediaAccentService.accentSecondaryContainer);
         if (buttonColorMode === "media")
-            return MediaAccentService.accent;
-        return Theme.secondaryContainer !== undefined ? Theme.secondaryContainer : Theme.surfaceContainerHighest;
+            return _withBtnAlpha(MediaAccentService.accent);
+        return _withBtnAlpha(Theme.secondaryContainer !== undefined ? Theme.secondaryContainer : Theme.surfaceContainerHighest);
     }
 
     readonly property color badgeIcon: {
@@ -86,6 +108,44 @@ DesktopPluginComponent {
             return MediaAccentService.onAccent;
         return (Theme.onSecondaryContainer && Theme.onSecondaryContainer.a > 0.05) ? Theme.onSecondaryContainer : Theme.surfaceText;
     }
+
+    // System blur state for the play/pause button and rhythm badge (never blurs the cover itself).
+    // Uses live DesktopWidgetContent geometry so wallpaper cropping matches pixel-for-pixel.
+    readonly property var hostLoader: root.parent
+    readonly property var hostGeom: hostLoader?.geometry ?? null
+    readonly property var hostScreen: hostLoader?.screen ?? root.Window.window?.screen ?? null
+    readonly property real screenW: hostGeom?.screenWidth ?? hostScreen?.width ?? 1920
+    readonly property real screenH: hostGeom?.screenHeight ?? hostScreen?.height ?? 1080
+    readonly property real widgetPosX: hostGeom?.widgetX ?? 0
+    readonly property real widgetPosY: hostGeom?.widgetY ?? 0
+
+    readonly property var lockBgItem: root.lockScreen ? (hostLoader?.lockHost?.backgroundItem ?? null) : null
+    readonly property bool useLockBg: root.lockScreen && root.lockBgItem !== null
+    readonly property string rawWallpaperPath: {
+        if (root.lockScreen && typeof SettingsData !== "undefined" && SettingsData.lockScreenWallpaperPath)
+            return SettingsData.lockScreenWallpaperPath;
+        const name = hostScreen?.name ?? "";
+        if (typeof SessionData.getMonitorWallpaper === "function" && name !== "") {
+            const perMon = SessionData.getMonitorWallpaper(name);
+            if (perMon && perMon !== "")
+                return perMon;
+        }
+        return SessionData.wallpaperPath || "";
+    }
+    readonly property string wallpaperUrl: {
+        let p = rawWallpaperPath;
+        if (!p || p === "")
+            return "";
+        if (typeof VideoWallpaperService !== "undefined" && typeof VideoWallpaperService.imageFor === "function")
+            p = VideoWallpaperService.imageFor(p);
+        if (!p || p === "")
+            return "";
+        if (p.startsWith("file://") || p.startsWith("http"))
+            return p;
+        return "file://" + p.split("/").map(seg => encodeURIComponent(seg)).join("/");
+    }
+    readonly property real systemBlurAmount: Math.max(0.25, Math.min(1.0, (BlurService.strength || 56) / 72.0))
+    readonly property bool blurActive: root.useSystemBlur && BlurService.enabled && root.buttonOpacity < 0.999
 
     readonly property string artUrl: {
         const resolved = TrackArtService.resolvedArtUrl;
@@ -353,12 +413,13 @@ DesktopPluginComponent {
             }
         }
 
-        // Masked album art layer
+        // Masked album art layer (supports cover opacity, no blur)
         Item {
             id: artContainer
             width: root.artSize
             height: root.artSize
             anchors.centerIn: parent
+            opacity: root.coverOpacity
             layer.enabled: true
             layer.effect: MultiEffect {
                 maskEnabled: true
@@ -395,6 +456,92 @@ DesktopPluginComponent {
                 color: Theme.surfaceVariantText
                 visible: cover.opacity < 0.05
             }
+        }
+
+        // Shared padded backdrop (wallpaper + masked cover) blurred once for both buttons
+        Item {
+            id: combinedBackdrop
+            readonly property real pad: 48
+            x: -pad
+            y: -pad
+            width: parent.width + pad * 2
+            height: parent.height + pad * 2
+            visible: false
+            clip: true
+            layer.enabled: root.blurActive
+
+            Image {
+                visible: !root.useLockBg
+                x: -(root.widgetPosX + (root.width - container.width) / 2 - combinedBackdrop.pad)
+                y: -(root.widgetPosY + (root.height - container.height) / 2 - combinedBackdrop.pad)
+                width: root.screenW
+                height: root.screenH
+                source: (root.blurActive && !root.useLockBg) ? root.wallpaperUrl : ""
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: true
+                smooth: true
+            }
+
+            ShaderEffectSource {
+                anchors.fill: parent
+                visible: root.useLockBg
+                sourceItem: root.lockBgItem
+                sourceRect: Qt.rect(
+                    root.widgetPosX + (root.width - container.width) / 2 - combinedBackdrop.pad,
+                    root.widgetPosY + (root.height - container.height) / 2 - combinedBackdrop.pad,
+                    width,
+                    height
+                )
+                live: root.blurActive && root.useLockBg
+            }
+
+            // Apply the live M3 shape mask here too, because ShaderEffectSource
+            // reads artContainer's children before its own layer.effect mask runs.
+            MultiEffect {
+                x: combinedBackdrop.pad
+                y: combinedBackdrop.pad
+                width: artContainer.width
+                height: artContainer.height
+                source: artBackdropSource
+                maskEnabled: true
+                maskSource: maskSourceItem
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
+                opacity: root.coverOpacity
+            }
+        }
+
+        ShaderEffectSource {
+            id: artBackdropSource
+            sourceItem: artContainer
+            live: root.blurActive
+            hideSource: false
+            visible: false
+        }
+
+        MultiEffect {
+            id: blurredBackdrop
+            x: -combinedBackdrop.pad
+            y: -combinedBackdrop.pad
+            width: combinedBackdrop.width
+            height: combinedBackdrop.height
+            source: combinedBackdrop
+            visible: root.blurActive
+            blurEnabled: root.blurActive
+            blur: root.systemBlurAmount
+            blurMax: 48
+            autoPaddingEnabled: false
+        }
+
+        ShaderEffectSource {
+            id: blurredTex
+            anchors.fill: parent
+            sourceItem: blurredBackdrop
+            sourceRect: Qt.rect(combinedBackdrop.pad, combinedBackdrop.pad, parent.width, parent.height)
+            hideSource: true
+            live: root.blurActive
+            visible: false
         }
 
         // Mouse click action + wheel volume control over the cover art
@@ -466,6 +613,35 @@ DesktopPluginComponent {
                 }
             ]
 
+            // Circular frosted-glass blur behind the rhythm badge
+            Rectangle {
+                id: beatBlurMask
+                anchors.fill: parent
+                radius: width / 2
+                color: "white"
+                visible: false
+                layer.enabled: root.blurActive
+            }
+
+            ShaderEffectSource {
+                id: beatBlurSlice
+                anchors.fill: parent
+                sourceItem: blurredTex
+                sourceRect: Qt.rect(beatBadge.x, beatBadge.y, beatBadge.width, beatBadge.height)
+                live: root.blurActive
+                visible: false
+            }
+
+            MultiEffect {
+                anchors.fill: parent
+                source: beatBlurSlice
+                visible: root.blurActive
+                maskEnabled: true
+                maskSource: beatBlurMask
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
+            }
+
             Rectangle {
                 anchors.fill: parent
                 radius: width / 2
@@ -532,6 +708,47 @@ DesktopPluginComponent {
             scale: buttonMouse.pressed ? 0.92 : (buttonMouse.containsMouse ? root.hoverScale : 1.0)
             Behavior on scale {
                 NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+            }
+
+            // Frosted-glass blur behind the play/pause button (clipped to m3_button shape)
+            Item {
+                id: playBlurMask
+                anchors.fill: parent
+                visible: false
+                layer.enabled: root.blurActive
+
+                Shape {
+                    anchors.fill: parent
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        fillColor: "white"
+                        fillRule: ShapePath.WindingFill
+                        strokeColor: "transparent"
+                        strokeWidth: 0
+                        PathSvg {
+                            path: MaterialShapes.getSvgPath("m3_button", root.buttonSize, root.buttonSize, 0)
+                        }
+                    }
+                }
+            }
+
+            ShaderEffectSource {
+                id: playBlurSlice
+                anchors.fill: parent
+                sourceItem: blurredTex
+                sourceRect: Qt.rect(playButton.x, playButton.y, playButton.width, playButton.height)
+                live: root.blurActive
+                visible: false
+            }
+
+            MultiEffect {
+                anchors.fill: parent
+                source: playBlurSlice
+                visible: root.blurActive
+                maskEnabled: true
+                maskSource: playBlurMask
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
             }
 
             // Official MaterialShapes.Square button silhouette rendered natively as GPU curves

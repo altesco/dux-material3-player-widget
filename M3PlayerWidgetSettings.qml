@@ -31,6 +31,33 @@ PluginSettings {
         defaultValue: true
     }
 
+    SliderSetting {
+        settingKey: "coverOpacity"
+        label: I18n.tr("Cover Opacity")
+        description: I18n.tr("Opacity of the album cover (no blur)")
+        defaultValue: 100
+        minimum: 0
+        maximum: 100
+        unit: "%"
+    }
+
+    SliderSetting {
+        settingKey: "buttonOpacity"
+        label: I18n.tr("Buttons Opacity")
+        description: I18n.tr("Opacity of the play/pause button and rhythm indicator backgrounds")
+        defaultValue: 100
+        minimum: 0
+        maximum: 100
+        unit: "%"
+    }
+
+    ToggleSetting {
+        settingKey: "useSystemBlur"
+        label: I18n.tr("Use System Blur")
+        description: I18n.tr("Blur the wallpaper and cover behind the play/pause button and rhythm indicator when system blur is enabled in Dux Shell")
+        defaultValue: false
+    }
+
     SelectionSetting {
         settingKey: "buttonColorMode"
         label: I18n.tr("Buttons Color Theme")
