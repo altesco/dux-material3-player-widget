@@ -49,8 +49,16 @@ DesktopPluginComponent {
     readonly property bool hasPlayer: activePlayer !== null && !hoverPreview
     readonly property bool hideChrome: hideWhenIdle && !hasPlayer
 
-    // Make the host PanelWindow completely click-through while hidden (hideWhenIdle && !hasPlayer)
-    // so the invisible widget never blocks clicks to the desktop or icons underneath.
+    // Make ONLY the standalone desktop widget PanelWindow click-through while hidden
+    // (hideWhenIdle && !hasPlayer). Never touch shared fullscreen host windows like
+    // DesktopWidgetEditor (Edit mode) or LockScreenContent (Lock screen)!
+    readonly property bool isStandaloneWidgetWindow: !root.lockScreen
+        && !DesktopWidgetRegistry.editing
+        && root.QsWindow.window !== null
+        && root.hostLoader !== null
+        && Math.abs(root.QsWindow.window.width - root.hostLoader.width) < 4
+        && Math.abs(root.QsWindow.window.height - root.hostLoader.height) < 4
+
     Region {
         id: emptyInputMask
     }
@@ -59,7 +67,7 @@ DesktopPluginComponent {
         target: root.QsWindow.window
         property: "mask"
         value: emptyInputMask
-        when: root.hideChrome && root.QsWindow.window !== null
+        when: root.hideChrome && root.isStandaloneWidgetWindow
         restoreMode: Binding.RestoreBindingOrValue
     }
     readonly property bool isPlaying: hasPlayer && activePlayer.playbackState === MprisPlaybackState.Playing
